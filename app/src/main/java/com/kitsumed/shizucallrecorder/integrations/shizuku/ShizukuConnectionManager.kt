@@ -19,6 +19,9 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
+import android.os.SystemClock
+import android.os.UserManager
+import android.provider.Settings
 import com.kitsumed.shizucallrecorder.BuildConfig
 import com.kitsumed.shizucallrecorder.IShellService
 import com.kitsumed.shizucallrecorder.data.AppPreferences
@@ -150,31 +153,56 @@ class ShizukuConnectionManager(
          * @param context The application context.
          * @throws IllegalStateException if the Shizuku manager package cannot be found.
          */
+        private const val RECOVERY_PREFS = "shizuku_recovery_state"
+        private const val MIN_RESTART_INTERVAL_MS = 600_000L
+
+        // Every caller (boot, keep-alive, watchdog and recording) shares this durable gate.
+        // The manager owns its own retry worker. Repeated START broadcasts replace its work.
+        @Synchronized
         fun startServer(context: Context) {
+            val app = context.applicationContext
+            if (app.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
             try {
-                if (isAvailable()) {
-                    AppLogger.i( "Shizuku server is already running, no need to send start broadcast")
+                if (isAvailable()) return
+                val packageName = getPackageName(app) ?: throw IllegalStateException("Shizuku manager package not found")
+                val auth = AppPreferences(app).getShizukuAutomationAuth()
+                if (auth.isBlank()) throw IllegalStateException("Shizuku automation auth token is missing")
+                val state = app.getSharedPreferences(RECOVERY_PREFS, Context.MODE_PRIVATE)
+                val now = SystemClock.elapsedRealtime()
+                val boot = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
+                val last = state.getLong("requested_at", -1)
+                val lastBoot = state.getInt("boot_count", -2)
+                if (lastBoot == boot && last >= 0 && now >= last && now - last < MIN_RESTART_INTERVAL_MS) {
+                    AppLogger.d("Shizuku startup already requested; allowing manager to finish")
                     return
                 }
-                val packageName = getPackageName(context) ?: throw IllegalStateException("Shizuku manager package not found, cannot start server")
-                val auth = AppPreferences(context).getShizukuAutomationAuth()
-                if (auth.isBlank()) {
-                    throw IllegalStateException("Shizuku automation auth token is missing")
+                // Persist before broadcasting, including across an unexpected process restart.
+                if (!state.edit().putLong("requested_at", now).putInt("boot_count", boot).commit()) {
+                    AppLogger.e("Cannot persist Shizuku recovery request; not sending duplicate work")
+                    return
                 }
-
-                val action = "moe.shizuku.privileged.api.START"
-                val intent = Intent(action)
-
-                intent.apply {
+                val intent = Intent("moe.shizuku.privileged.api.START").apply {
                     setPackage(packageName)
                     putExtra("auth", auth)
                     addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 }
-                context.sendBroadcast(intent)
-                AppLogger.i( "Sent authenticated broadcast to start Shizuku server to $packageName")
+                try {
+                    app.sendBroadcast(intent)
+                } catch (e: Exception) {
+                    state.edit().clear().apply()
+                    throw e
+                }
+                AppLogger.i("Sent single authenticated Shizuku startup request")
+                ShizukuWatchdogReceiver.scheduleRecoveryVerification(app)
             } catch (e: Exception) {
-                AppLogger.e( "Failed to send broadcast to start Shizuku server", e)
+                AppLogger.e("Failed to request Shizuku startup", e)
             }
+        }
+
+        @Synchronized
+        fun clearRecoveryRequest(context: Context) {
+            if (context.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
+            context.getSharedPreferences(RECOVERY_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         }
 
         // This integration only ever starts Shizuku so it stays ready for the next call.
@@ -195,6 +223,10 @@ class ShizukuConnectionManager(
             val appContext = context.applicationContext
             Shizuku.addBinderDeadListener {
                 AppLogger.w("Shizuku binder died (server process gone)")
+                if (appContext.getSystemService(UserManager::class.java)?.isUserUnlocked == true &&
+                    AppPreferences(appContext).isShizukuAutoManageEnabled()) {
+                    startServer(appContext)
+                }
             }
             Shizuku.addBinderReceivedListenerSticky {
                 AppLogger.i("Shizuku binder received; server reachable (uid=${runCatching { Shizuku.getUid() }.getOrDefault(-1)})")

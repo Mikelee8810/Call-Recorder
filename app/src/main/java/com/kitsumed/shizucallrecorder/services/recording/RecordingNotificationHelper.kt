@@ -295,7 +295,7 @@ class RecordingNotificationHelper(private val context: Context) {
      *
      * @param message Human-readable error description to show in the notification body.
      */
-    fun showErrorNotification(message: String) {
+    fun showErrorNotification(message: String, notificationId: Int = ERROR_NOTIFICATION_ID) {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_ERROR)
             .setSmallIcon(R.drawable.ic_outline_error)
             .setContentTitle(context.getString(R.string.recording_error_title))
@@ -304,7 +304,7 @@ class RecordingNotificationHelper(private val context: Context) {
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(ERROR_NOTIFICATION_ID, notification)
+        context.getSystemService(NotificationManager::class.java).notify(notificationId, notification)
         vibrate(VibrationEffect.createWaveform(longArrayOf(0, 100, 800), intArrayOf(0, 46, 184), -1))
     }
 

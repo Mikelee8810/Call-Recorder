@@ -10,6 +10,8 @@ package com.kitsumed.shizucallrecorder.integrations.shizuku
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,7 +21,6 @@ import com.kitsumed.shizucallrecorder.ShizuApplication
 import com.kitsumed.shizucallrecorder.R
 import com.kitsumed.shizucallrecorder.data.AppPreferences
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionOrchestrator
-import com.kitsumed.shizucallrecorder.services.recording.RecordingForegroundService
 import com.kitsumed.shizucallrecorder.services.recording.RecordingNotificationHelper
 import com.kitsumed.shizucallrecorder.services.watchdog.RecorderKeepAliveService
 import com.kitsumed.shizucallrecorder.utils.AppLogger
@@ -42,8 +43,9 @@ class ShizukuWatchdogReceiver : BroadcastReceiver() {
         // The manager starts the server over wireless ADB, then the new server pushes a binder to
         // every running client. That can take well over 30s on a busy device, so verification is
         // a bounded series of short polls (plus the binder-received listener), not one shot.
-        private const val RECOVERY_VERIFY_DELAY_MILLIS = 15_000L
-        private const val RECOVERY_VERIFY_MAX_ATTEMPTS = 8
+        private const val RECOVERY_VERIFY_DELAY_MILLIS = 30_000L
+        private const val RECOVERY_VERIFY_MAX_ATTEMPTS = 10
+        private const val RECOVERY_NOTIFICATION_ID = 50194
 
         /** Arms the repeating watchdog alarm. Safe to call repeatedly; re-arming just replaces the pending one. */
         fun schedule(context: Context) {
@@ -70,7 +72,7 @@ class ShizukuWatchdogReceiver : BroadcastReceiver() {
             return PendingIntent.getBroadcast(context, 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
 
-        private fun scheduleRecoveryVerification(context: Context, attempt: Int = 1) {
+        fun scheduleRecoveryVerification(context: Context, attempt: Int = 1) {
             val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
             alarmManager.set(
                 AlarmManager.ELAPSED_REALTIME_WAKEUP,
@@ -82,6 +84,15 @@ class ShizukuWatchdogReceiver : BroadcastReceiver() {
         /** Called from the binder-received listener: the server is back, so drop any pending failure check. */
         fun onShizukuReconnected(context: Context) {
             context.getSystemService(AlarmManager::class.java)?.cancel(verifyPendingIntent(context, 0))
+            ShizukuConnectionManager.clearRecoveryRequest(context)
+            val notifications = context.getSystemService(NotificationManager::class.java)
+            notifications?.cancel(RECOVERY_NOTIFICATION_ID)
+            // Remove only the legacy watchdog error, never a different recording error.
+            val legacyMessage = context.getString(R.string.shizuku_watchdog_recovery_failed)
+            notifications?.activeNotifications?.firstOrNull {
+                it.id == RecordingNotificationHelper.ERROR_NOTIFICATION_ID &&
+                    it.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() == legacyMessage
+            }?.let { notifications.cancel(it.id) }
             AppLogger.i("Shizuku watchdog: automatic recovery succeeded (binder received)")
         }
     }
@@ -123,7 +134,6 @@ class ShizukuWatchdogReceiver : BroadcastReceiver() {
         if (ShizukuConnectionManager.isAvailable()) return
         AppLogger.w("Shizuku watchdog: server is unreachable, attempting to restart it")
         ShizukuConnectionManager.startServer(context)
-        scheduleRecoveryVerification(context)
     }
 
     private fun verifyRecovery(context: Context, attempt: Int) {
@@ -131,28 +141,19 @@ class ShizukuWatchdogReceiver : BroadcastReceiver() {
         val preferences = AppPreferences(context)
         if (!preferences.isShizukuAutoManageEnabled()) return
         if (ShizukuConnectionManager.isAvailable()) {
-            AppLogger.i("Shizuku watchdog: automatic recovery succeeded (attempt $attempt)")
+            onShizukuReconnected(context)
             return
         }
         if (attempt < RECOVERY_VERIFY_MAX_ATTEMPTS) {
             AppLogger.w("Shizuku watchdog: server still unreachable (attempt $attempt/$RECOVERY_VERIFY_MAX_ATTEMPTS), re-checking")
-            // Re-send START in case the manager dropped the first request; harmless if already up.
-            ShizukuConnectionManager.startServer(context)
+            // Observe the existing manager job; never replace it or kill our own process.
             scheduleRecoveryVerification(context, attempt + 1)
-            // A restarted Shizuku server only pushes its binder to a uid it sees *start*. Our
-            // keep-alive process is never restarted, so it never receives the new binder and stays
-            // stale forever. Restart our own process (sticky service + alarms bring it straight
-            // back) so the server delivers the binder. Never while a recording is running.
-            if (attempt >= 2 && !RecordingForegroundService.isRecordingActive) {
-                AppLogger.w("Shizuku watchdog: restarting Call Recorder process to receive the new Shizuku binder")
-                android.os.Process.killProcess(android.os.Process.myPid())
-            }
             return
         }
         AppLogger.e("Shizuku watchdog: automatic recovery failed after $attempt attempts; notifying user")
         RecordingNotificationHelper(context).apply {
             createNotificationChannels()
-            showErrorNotification(context.getString(R.string.shizuku_watchdog_recovery_failed))
+            showErrorNotification(context.getString(R.string.shizuku_watchdog_recovery_failed), RECOVERY_NOTIFICATION_ID)
         }
     }
 
