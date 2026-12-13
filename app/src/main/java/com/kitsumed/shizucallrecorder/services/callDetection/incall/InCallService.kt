@@ -47,6 +47,12 @@ import kotlinx.coroutines.launch
 @RequiresApi(Build.VERSION_CODES.S) // Call detection method only available on Android 12+ for us. This hide warnings of previous API deprecations.
 class InCallService : InCallService() {
 
+    companion object {
+        /** True while Telecom's InCallService is actively tracking a call session. */
+        @Volatile var hasActiveCall: Boolean = false
+            private set
+    }
+
     private lateinit var appPreferences: AppPreferences
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -69,6 +75,7 @@ class InCallService : InCallService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        hasActiveCall = false
         runCatching { serviceScope.cancel() } // Prevent garbage collection issue, close and free the task if any
     }
 
@@ -84,6 +91,7 @@ class InCallService : InCallService() {
 
         // Assign and register tracking handles
         activeTrackedCall = call
+        hasActiveCall = true
         call.registerCallback(callCallback)
         AppLogger.i( "Primary call session detected and tracking initialized. Current state is: ${callStateToString(call.details.state)} (${call.details.state})")
 
@@ -212,6 +220,7 @@ class InCallService : InCallService() {
 
         // Flush the object reference to fully accept new calls down the road
         activeTrackedCall = null
+        hasActiveCall = false
     }
 
     /**

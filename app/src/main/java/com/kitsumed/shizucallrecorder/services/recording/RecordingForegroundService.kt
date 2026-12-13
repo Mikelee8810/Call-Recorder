@@ -41,6 +41,10 @@ class RecordingForegroundService : Service() {
         /** True while a recording session is active in this process. Read by the Shizuku watchdog before it restarts the process. */
         @Volatile var isRecordingActive: Boolean = false
             private set
+
+        /** True while a recording session is either starting up or actively recording. */
+        @Volatile var isSessionActiveOrStarting: Boolean = false
+            private set
         // -- Intent action for controlling and initializing the service lifecycle. --
 
         /** Intent action sent to this service to initialize the service and immediately start a new recording session. */
@@ -108,6 +112,7 @@ class RecordingForegroundService : Service() {
             var oldState: RecordingServiceState = _serviceState.value
             _serviceState.collect { newState ->
                 isRecordingActive = newState.isRecordingActive
+                isSessionActiveOrStarting = newState.isRecordingActive || newState is RecordingServiceState.Starting
                 if (oldState != newState) {
                     updateNotification()
                     notificationHelper.handleStateChangeToasts(oldState, newState)
@@ -272,6 +277,8 @@ class RecordingForegroundService : Service() {
         serviceScope.cancel()
         overlayController.hideOverlay()
         stopRecordingSessionAndService()
+        isRecordingActive = false
+        isSessionActiveOrStarting = false
         shizukuManager.unbind()
         // Deliberately never stops the Shizuku server here: this app may only ever start it
         // (e.g. before a recording), never stop it, so it stays ready for the next call.

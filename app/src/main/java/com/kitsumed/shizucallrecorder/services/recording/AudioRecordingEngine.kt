@@ -25,6 +25,7 @@ import com.kitsumed.shizucallrecorder.integrations.scrcpy.ScrcpyAudioSource
 import com.kitsumed.shizucallrecorder.integrations.scrcpy.ScrcpyClient
 import com.kitsumed.shizucallrecorder.integrations.scrcpy.ScrcpyConfig
 import com.kitsumed.shizucallrecorder.integrations.scrcpy.ServerExtractor
+import com.kitsumed.shizucallrecorder.services.shell.ShellVoipDualAudioPipeline
 import com.kitsumed.shizucallrecorder.system.storage.SafHelper
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import com.kitsumed.shizucallrecorder.utils.RecordingFileNameFormatter
@@ -128,9 +129,9 @@ class AudioRecordingEngine {
 
         val codecEnum = ScrcpyAudioCodec.fromKey(preferences.getAudioCodec())
         val bitRate = preferences.getAudioBitRate().takeIf { it > 0 } ?: codecEnum.defaultBitRate
-        val audioSourceEnum = resolveAudioSource(context, preferences, metadata)
+        val audioSourceKey = resolveAudioSourceKey(context, preferences, metadata)
 
-        AppLogger.i( "Starting recording pipeline: source=${audioSourceEnum.cliKey} codec=${codecEnum.cliKey} bitrate=$bitRate")
+        AppLogger.i( "Starting recording pipeline: source=$audioSourceKey codec=${codecEnum.cliKey} bitrate=$bitRate")
 
         val fileName = RecordingFileNameFormatter.formatFileName(context, metadata, codecEnum)
 
@@ -157,7 +158,7 @@ class AudioRecordingEngine {
 
         try {
             audioReadPipePfd = service.startRecording(
-                audioSourceEnum.cliKey,
+                audioSourceKey,
                 codecEnum.cliKey,
                 bitRate,
                 serverPath,
@@ -222,17 +223,20 @@ class AudioRecordingEngine {
     }
 
     /**
-     * Carrier calls keep the user's normal source (VOICE_CALL by default). Third-party
-     * Telecom/VoIP calls use VOICE_PERFORMANCE on Android 10+, because scrcpy 4.0 maps it
-     * to Android's VOICE_PERFORMANCE source, which includes both microphone and device
-     * playback. Older supported devices fall back to VOICE_COMMUNICATION.
+     * Carrier calls keep the user's normal source (VOICE_CALL by default), which taps the cellular
+     * modem uplink + downlink directly.
+     *
+     * Third-party Telecom/VoIP calls (Google Meet, WhatsApp, Discord, Telegram, Zoom, etc.) do not
+     * route through the cellular modem VOICE_CALL path. They use [ShellVoipDualAudioPipeline]
+     * ("voip-dual"), which captures remote VoIP playback via a non-disruptive UID-2000 AudioPolicy
+     * loopback mix AND mixes the concurrent local microphone stream into stereo AAC.
      */
-    private fun resolveAudioSource(
+    private fun resolveAudioSourceKey(
         context: Context,
         preferences: AppPreferences,
         metadata: EnrichedCallData
-    ): ScrcpyAudioSource {
-        val configured = ScrcpyAudioSource.fromKey(preferences.getAudioSource())
+    ): String {
+        val configured = ScrcpyAudioSource.fromKey(preferences.getAudioSource()).cliKey
         val packageName = metadata.packageName ?: return configured
         if (!preferences.isRecordThirdPartyCallsEnabled()) return configured
 
@@ -243,13 +247,8 @@ class AudioRecordingEngine {
 
         if (isCarrierDialer) return configured
 
-        val voipSource = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ScrcpyAudioSource.VOICE_PERFORMANCE
-        } else {
-            ScrcpyAudioSource.VOICE_COMMUNICATION
-        }
-        AppLogger.i("Third-party call from $packageName: using ${voipSource.cliKey} capture source")
-        return voipSource
+        AppLogger.i("Third-party VoIP call from $packageName: using ${ShellVoipDualAudioPipeline.SOURCE_KEY_VOIP_DUAL} dual capture (remote loopback + mic)")
+        return ShellVoipDualAudioPipeline.SOURCE_KEY_VOIP_DUAL
     }
 
     /**

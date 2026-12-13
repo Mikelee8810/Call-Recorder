@@ -763,7 +763,7 @@ private fun RecordingRow(
                 )
             }
             .semantics(mergeDescendants = true) {
-                contentDescription = item.contactName ?: recording.phoneNumber ?: recording.displayName
+                contentDescription = item.contactName ?: recording.phoneNumber ?: recording.callLabel ?: recording.displayName
             }
     ) {
         Column {
@@ -779,7 +779,10 @@ private fun RecordingRow(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = item.contactName ?: recording.phoneNumber ?: stringResource(R.string.recordings_unknown_number),
+                        text = item.contactName
+                            ?: recording.phoneNumber
+                            ?: recording.callLabel
+                            ?: stringResource(R.string.recordings_unknown_number),
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

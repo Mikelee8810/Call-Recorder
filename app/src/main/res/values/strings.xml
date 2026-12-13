@@ -154,7 +154,7 @@
     <string name="call_detection_mode_incallservice_description">Use the modern InCallService API. This mode is more efficient and should provide better detection with a lot of informations.</string>
 
     <string name="settings_record_third_party_calls">Record third-party apps</string>
-    <string name="settings_record_third_party_calls_description">Record VoIP and video calls that use Android Telecom. Android 10+ combines microphone and device audio. Some apps or devices can still block remote audio.</string>
+    <string name="settings_record_third_party_calls_description">Auto-record VoIP and video calls across apps (Meet, WhatsApp, Discord, Telegram, Zoom, and more) by combining remote call audio and your microphone.</string>
 
     <string name="settings_tap_to_select_folder">Tap to select folder...</string>
     <string name="settings_recording_folder_label">Recording Folder</string>

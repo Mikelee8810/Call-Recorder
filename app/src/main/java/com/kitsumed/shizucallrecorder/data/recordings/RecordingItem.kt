@@ -36,5 +36,6 @@ data class RecordingItem(
     val durationMillis: Long?,
     val phoneNumber: String?,
     val direction: CallDirection?,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val callLabel: String? = null
 )

@@ -77,10 +77,10 @@ object RecordingFileNameFormatter {
             CallDirection.OUTGOING -> "out"
         }
 
-        val phoneStr = metadata.getBestNumber()
+        val rawPhoneStr = metadata.getBestNumber()
         var callerNameStr = ""
 
-        if (template.contains(FileNamePlaceholder.CALLER_NAME.tag) && phoneStr.isNotEmpty()) {
+        if (template.contains(FileNamePlaceholder.CALLER_NAME.tag) && rawPhoneStr.isNotEmpty()) {
             callerNameStr = metadata.callerName ?: ""
         }
 
@@ -92,6 +92,21 @@ object RecordingFileNameFormatter {
         } else
         {
             getAppName(context, metadata.packageName)
+        }
+
+        // For VoIP/third-party calls without a phone number (e.g. Meet, Discord, WhatsApp),
+        // populate the {phone_number} slot with a readable app/caller label instead of leaving
+        // a trailing underscore ("..._out_.m4a") when the template doesn't already include them.
+        val phoneStr = if (rawPhoneStr.isNotBlank()) {
+            rawPhoneStr
+        } else if (
+            template.contains(FileNamePlaceholder.PHONE_NUMBER.tag) &&
+            !template.contains(FileNamePlaceholder.PACKAGE_NAME.tag) &&
+            !template.contains(FileNamePlaceholder.CALLER_NAME.tag)
+        ) {
+            buildVoipFallbackLabel(metadata.packageName, packageName, metadata.callerName)
+        } else {
+            ""
         }
 
         val baseName = template
@@ -112,10 +127,35 @@ object RecordingFileNameFormatter {
         return "$baseName${codec.containerExtension}"
     }
 
+    private fun buildVoipFallbackLabel(rawPackage: String?, resolvedAppName: String, callerName: String?): String {
+        val isCarrier = rawPackage.isNullOrBlank() ||
+            rawPackage == "com.android.phone" ||
+            rawPackage == "com.google.android.dialer" ||
+            rawPackage == "com.android.dialer"
+        val cleanApp = if (isCarrier) "" else sanitizeFileNamePart(resolvedAppName)
+        val cleanCaller = sanitizeFileNamePart(callerName.orEmpty())
+        return when {
+            cleanApp.isNotEmpty() && cleanCaller.isNotEmpty() -> "$cleanApp - $cleanCaller"
+            cleanApp.isNotEmpty() -> cleanApp
+            cleanCaller.isNotEmpty() -> cleanCaller
+            !isCarrier -> "VoIP"
+            else -> ""
+        }
+    }
+
+    private fun sanitizeFileNamePart(input: String): String {
+        return input
+            .replace(Regex("""[/\\:*?"<>|\r\n\t]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .take(48)
+    }
+
     /**
      * Attempts to resolve the user-friendly app name from a package name. If resolution fails, it falls back to returning the package name itself.
      */
     private fun getAppName(context: Context, packageName: String): String {
+        if (packageName == "unknown.voip") return "VoIP"
         val pm = context.packageManager
         return try {
             val appInfo = pm.getApplicationInfo(packageName, 0)

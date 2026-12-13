@@ -197,6 +197,7 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
             val matchesQuery = filter.query.isBlank() ||
                     (item.contactName?.contains(filter.query, ignoreCase = true) == true) ||
                     (item.recording.phoneNumber?.contains(filter.query, ignoreCase = true) == true) ||
+                    (item.recording.callLabel?.contains(filter.query, ignoreCase = true) == true) ||
                     item.recording.displayName.contains(filter.query, ignoreCase = true)
 
             val matchesDirection = when (filter.direction) {
@@ -216,7 +217,9 @@ class RecordingsViewModel(application: Application) : AndroidViewModel(applicati
             RecordingSortOrder.OLDEST_FIRST -> filtered.sortedBy { it.recording.timestampMillis }
             RecordingSortOrder.LONGEST_DURATION -> filtered.sortedByDescending { it.recording.durationMillis ?: 0L }
             RecordingSortOrder.CONTACT_NAME -> filtered.sortedWith(
-                compareBy(String.CASE_INSENSITIVE_ORDER) { it.contactName ?: it.recording.phoneNumber ?: it.recording.displayName }
+                compareBy(String.CASE_INSENSITIVE_ORDER) {
+                    it.contactName ?: it.recording.phoneNumber ?: it.recording.callLabel ?: it.recording.displayName
+                }
             )
         }
 

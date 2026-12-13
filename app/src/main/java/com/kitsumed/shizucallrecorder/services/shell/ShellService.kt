@@ -10,10 +10,10 @@ package com.kitsumed.shizucallrecorder.services.shell
 
 import android.content.Context
 import android.os.ParcelFileDescriptor
-import android.util.Log
 import androidx.annotation.Keep
 import com.kitsumed.shizucallrecorder.ILogCallback
 import com.kitsumed.shizucallrecorder.IShellService
+import com.kitsumed.shizucallrecorder.integrations.scrcpy.ScrcpyAudioSource
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import kotlin.system.exitProcess
 
@@ -28,7 +28,9 @@ import kotlin.system.exitProcess
 @Keep
 class ShellService : IShellService.Stub {
 
+    private val shellContext: Context?
     private val audioPipeline by lazy { ShellAudioPipeline() }
+    private val voipDualPipeline by lazy { ShellVoipDualAudioPipeline(shellContext) }
     private val commandExecutor by lazy { ShellCommandExecutor() }
 
     // ---- Shizuku-required constructors
@@ -46,6 +48,7 @@ class ShellService : IShellService.Stub {
      */
     @Keep
     constructor(context: Context?) {
+        this.shellContext = context
         AppLogger.i("===============================\n" +
              "ShellService process started!\n" +
              "Running as UID=(${android.os.Process.myUid()})\n" +
@@ -65,10 +68,25 @@ class ShellService : IShellService.Stub {
         serverPath: String,
         isDebuggingModeEnabled: Boolean
     ): ParcelFileDescriptor? {
+        if (audioSource == ShellVoipDualAudioPipeline.SOURCE_KEY_VOIP_DUAL) {
+            val dualPipe = voipDualPipeline.startCapture(audioBitRate)
+            if (dualPipe != null) {
+                return dualPipe
+            }
+            AppLogger.w("VoIP dual-capture unavailable; falling back to scrcpy mic-voice-communication")
+            return audioPipeline.startCapture(
+                ScrcpyAudioSource.VOICE_COMMUNICATION.cliKey,
+                audioCodec,
+                audioBitRate,
+                serverPath,
+                isDebuggingModeEnabled
+            )
+        }
         return audioPipeline.startCapture(audioSource, audioCodec, audioBitRate, serverPath, isDebuggingModeEnabled)
     }
 
     override fun stopRecording() {
+        voipDualPipeline.stopCapture()
         audioPipeline.stopCapture()
     }
 
@@ -82,6 +100,10 @@ class ShellService : IShellService.Stub {
 
     override fun grantRole(packageName: String, roleName: String, userProfileId: Int): Boolean {
         return commandExecutor.grantRole(packageName, roleName, userProfileId)
+    }
+
+    override fun getActiveVoipPackage(): String? {
+        return ShellVoipDualAudioPipeline.detectActiveVoipPackage(shellContext)
     }
 
 

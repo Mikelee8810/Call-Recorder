@@ -60,15 +60,17 @@ object RecordingsRepository {
                     walk(file, if (relativePath.isEmpty()) name else "$relativePath/$name")
                 } else if (isAudioFile(name, file.type)) {
                     val duration = getDurationMillis(context, file.uri)
+                    val phoneNumber = extractPhoneNumber(name)
                     results += RecordingItem(
                         uri = file.uri,
                         displayName = name,
                         relativePath = if (relativePath.isEmpty()) name else "$relativePath/$name",
                         timestampMillis = extractRecordingTimestamp(name) ?: file.lastModified(),
                         durationMillis = duration,
-                        phoneNumber = extractPhoneNumber(name),
+                        phoneNumber = phoneNumber,
                         direction = extractDirection(name),
-                        sizeBytes = file.length()
+                        sizeBytes = file.length(),
+                        callLabel = extractCallLabel(name, phoneNumber)
                     )
                 }
             }
@@ -84,18 +86,26 @@ object RecordingsRepository {
     }
 
     private fun extractPhoneNumber(fileName: String): String? {
-        val matches = PHONE_NUMBER_REGEX.findAll(fileName.substringBeforeLast('.')).toList()
+        // Strip the leading recording timestamp first so VoIP recordings without a phone number
+        // (e.g. "20261212_194220.656-0500_out_Meet.m4a") never misparse the timestamp as a number.
+        val withoutTimestamp = RECORDING_TIMESTAMP_REGEX.replace(fileName.substringBeforeLast('.'), "")
+        val matches = PHONE_NUMBER_REGEX.findAll(withoutTimestamp).toList()
         if (matches.isEmpty()) return null
-        // File names are formatted as "<timestamp>_<direction>_<number>", and the leading timestamp
-        // (e.g. "20260912") also satisfies this digit-run pattern, so find() alone would return the
-        // date instead of the number. Prefer a match with a leading '+' (how numbers are written in
-        // recording file names); otherwise fall back to the last digit run, since the number always
-        // comes after the timestamp.
         val best = matches.firstOrNull { it.value.startsWith('+') } ?: matches.last()
         val digitsOnly = best.value.count { it.isDigit() }
-        // Require enough digits to plausibly be a phone number, avoids matching a plain date/time stamp.
         if (digitsOnly < 6) return null
         return best.value.trim()
+    }
+
+    private fun extractCallLabel(fileName: String, phoneNumber: String?): String? {
+        if (phoneNumber != null) return null
+        val base = fileName.substringBeforeLast('.')
+        val stripped = RECORDING_TIMESTAMP_REGEX.replace(base, "")
+            .replace(Regex("""(?:^|[_\-.])(?:in|out|incoming|outgoing)(?:$|[_\-.])""", RegexOption.IGNORE_CASE), " ")
+            .replace('_', ' ')
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', '-', '.')
+        return stripped.takeIf { it.isNotBlank() }
     }
 
     private fun extractDirection(fileName: String): CallDirection? = when {

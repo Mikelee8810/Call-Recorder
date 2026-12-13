@@ -66,6 +66,13 @@ interface IShellService {
     boolean grantRole(String packageName, String roleName, int userProfileId) = 6;
 
     /**
+     * Inspects active Android AudioService playback/recording clients from UID 2000
+     * to identify which third-party app owns the current VoIP/communication audio session.
+     * @return The detected package name (e.g. "com.google.android.apps.tachyon", "com.discord"), or null.
+     */
+    String getActiveVoipPackage() = 7;
+
+    /**
      * Called by Shizuku when it wants to shut down this user service.
      * MUST call [kotlin.system.exitProcess] so the entire shell process is terminated.
      * This is the special transaction code used by Shizuku to "destroy" the process.

@@ -23,6 +23,7 @@ import com.kitsumed.shizucallrecorder.data.recordings.LegacyRecordingMigrator
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuConnectionManager
 import com.kitsumed.shizucallrecorder.integrations.shizuku.ShizukuWatchdogReceiver
 import com.kitsumed.shizucallrecorder.services.callDetection.CallDetectionOrchestrator
+import com.kitsumed.shizucallrecorder.services.callDetection.voip.VoipAudioMonitor
 import com.kitsumed.shizucallrecorder.system.storage.SafHelper
 import com.kitsumed.shizucallrecorder.utils.AppLogger
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +42,7 @@ import kotlinx.coroutines.launch
 class RecorderKeepAliveService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var legacyMigrationJob: Job? = null
+    private var voipAudioMonitor: VoipAudioMonitor? = null
 
     companion object {
         private const val CHANNEL_ID = "recorder_readiness"
@@ -61,6 +63,7 @@ class RecorderKeepAliveService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         repairRuntimeState()
         migrateLegacyRecordings()
+        voipAudioMonitor = VoipAudioMonitor(applicationContext).also { it.start() }
         AppLogger.i("Recorder keep-alive service started")
     }
 
@@ -77,6 +80,8 @@ class RecorderKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        voipAudioMonitor?.stop()
+        voipAudioMonitor = null
         serviceScope.cancel()
         super.onDestroy()
     }

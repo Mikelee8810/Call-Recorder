@@ -51,6 +51,9 @@ class CallDetectionOrchestrator(private val context: Context) {
         }
 
         try {
+            if (packageManager.getComponentEnabledSetting(componentName) == targetState) {
+                return
+            }
             // DONT_KILL_APP ensures changing modes doesn't abruptly crash the user session.
             packageManager.setComponentEnabledSetting(
                 componentName,
